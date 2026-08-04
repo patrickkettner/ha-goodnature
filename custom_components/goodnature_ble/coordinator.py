@@ -38,6 +38,7 @@ from .protocol import (
     UUIDS,
     decode_text,
     gn_uuid,
+    parse_c20_strike_count,
     parse_d30d,
     parse_u16_le,
     parse_u8,
@@ -226,6 +227,20 @@ class GoodnatureCoordinator(DataUpdateCoordinator[None]):
 
         state.last_seen = now
         state.last_rssi = service_info.rssi
+
+        # The C20 advertises its strike count, so it stays current without a
+        # connection. That matters because the trap only accepts one connection
+        # at a time and sleeps between them.
+        #
+        # Guarded on the model, because the A24 advertises under the same
+        # manufacturer ID and its payload does not carry a count here. The model
+        # is resolved just above from this same advertisement.
+        if state.model_family == MODEL_C20:
+            advertised_strikes = parse_c20_strike_count(
+                (service_info.manufacturer_data or {}).get(MFG_GOODNATURE)
+            )
+            if advertised_strikes is not None:
+                state.c20_strike_count = advertised_strikes
 
         if state.last_packet is None or (now - state.last_packet) > self.burst_gap:
             state.burst_started = now
@@ -763,7 +778,12 @@ class GoodnatureCoordinator(DataUpdateCoordinator[None]):
         self.state.c20_battery_state = self._enum_at(C20_BATTERY_STATE, payload[7])
         self.state.c20_charge_state = self._enum_at(C20_CHARGE_STATE, payload[8])
         self.state.c20_usb_state = self._enum_at(C20_USB_STATE, payload[9])
-        self.state.c20_strike_count = self._parse_u32_le(payload, 10)
+        # Only take a count when the device reports one. On firmware 0.3.730
+        # these four bytes are always zero, which otherwise overwrites the count
+        # from the advertisement and leaves the sensor reading 0.
+        strike_count = self._parse_u32_le(payload, 10)
+        if strike_count:
+            self.state.c20_strike_count = strike_count
 
     def _apply_c20_battery_level(self, payload: bytes) -> None:
         """Apply BatteryLevelResponse payload (type 0x11)."""

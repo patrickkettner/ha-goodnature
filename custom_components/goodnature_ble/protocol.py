@@ -140,3 +140,23 @@ def parse_d30d(value: bytes | None) -> tuple[str | None, int | None, datetime | 
     strike_at = dt_util.utc_from_timestamp(minutes_since_epoch * 60)
 
     return raw_hex, strike_id, strike_at, strike_flags
+
+
+def parse_c20_strike_count(payload: bytes | None) -> int | None:
+    """Parse the strike count from C20 manufacturer data.
+
+    The C20 advertises its strike count continuously, so it can be read without
+    connecting. Bytes 6-7 are a little-endian uint16 holding the same value as
+    characteristic E011.
+
+    Layout of the 9 byte payload, from two traps on firmware 0.3.730:
+
+        a4 7e d0 b2 | 00 | 04 | 07 00 | 04
+        serial LE               count
+
+    This count includes test fires and does not reset, so it can be higher than
+    the kill count shown in the app.
+    """
+    if not payload or len(payload) < 8:
+        return None
+    return int.from_bytes(payload[6:8], byteorder="little", signed=False)
